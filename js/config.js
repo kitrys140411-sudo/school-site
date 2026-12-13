@@ -1,26 +1,14 @@
-/*
- * Настройки приложения «Классно».
- *
- * Режим работы выбирается автоматически:
- *   1. serverUrl задан            → сайт (например, на GitHub Pages) подключается к серверу «Классно» по этому адресу;
- *   2. заполнен блок firebase     → Firebase Realtime Database;
- *   3. сайт открыт с server.js    → сервер «Классно» (start.cmd / node server.js) — ничего настраивать не нужно;
- *   4. иначе                      → демо-режим: синхронизация только между вкладками одного браузера.
- *
- * Подробно — в README.md.
- */
 window.KLASSNO_CONFIG = {
-  // Адрес запущенного server.js, если сайт открывается с другого хостинга (например, GitHub Pages).
-  // Пример: "https://klassno.example.ru/"
   serverUrl: "",
 
   firebase: {
-    apiKey: "",
-    authDomain: "",
-    databaseURL: "",
-    projectId: "",
-    appId: ""
+    apiKey: "AIzaSyABAMpIkNQZf6T9qhrnGv5a76nhgTdlWKE",
+    authDomain: "school-sitwe.firebaseapp.com",
+    databaseURL: "https://school-sitwe-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "school-sitwe",
+    storageBucket: "school-sitwe.firebasestorage.app",
+    messagingSenderId: "355063523580",
+    appId: "1:355063523580:web:2df5e2b41618b8eb6fcf79"
   },
-  // Максимальный размер прикрепляемого к доске файла (не изображения), МБ
   maxFileMB: 2
 };
