@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Нагрузочный тест — Классно</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/style.css">
+  <style>
+    body { background: var(--ws); height: auto; }
+    .stress { max-width: 860px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 16px; }
+    .card { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 20px; display: grid; gap: 14px; }
+    .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .opts { display: flex; flex-wrap: wrap; gap: 16px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    #log { font: 12px/1.5 ui-monospace, Consolas, monospace; max-height: 220px; overflow: auto; background: #FAFAFC; border-radius: 8px; padding: 10px; white-space: pre-wrap; }
+    @media (max-width: 640px) { .grid4 { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <main class="stress">
+    <div>
+      <a class="brand" href="../index.html"><span class="brand-logo">К</span><span>классно</span></a>
+    </div>
+    <div class="card">
+      <h1 style="font-size:24px">Нагрузочный тест</h1>
+      <p class="muted-p">Подключает к сессии виртуальных учеников: они двигают курсоры, рисуют на доске и отвечают на запущенный тест.
+        Откройте рядом доску учителя и следите, не тормозит ли отрисовка и успевает ли обновляться статистика.</p>
+      <p class="muted small" id="mode"></p>
+      <div class="grid4">
+        <label class="field"><span>Номер сессии</span><input id="code" inputmode="numeric" placeholder="123456"></label>
+        <label class="field"><span>Учеников</span><input id="n" type="number" min="1" max="40" value="15"></label>
+        <label class="field"><span>Курсор, мс</span><input id="curMs" type="number" min="40" value="100"></label>
+        <label class="field"><span>Штрих раз в, с</span><input id="drawS" type="number" min="1" value="5"></label>
+      </div>
+      <div class="opts">
+        <label class="check"><input type="checkbox" id="optCur" checked><span>Курсоры</span></label>
+        <label class="check"><input type="checkbox" id="optDraw" checked><span>Рисование (с «живыми» штрихами)</span></label>
+        <label class="check"><input type="checkbox" id="optQuiz" checked><span>Ответы на тест</span></label>
+      </div>
+      <div class="row gap">
+        <button class="btn primary" id="start">Запустить</button>
+        <button class="btn" id="stop" disabled>Остановить</button>
+        <button class="btn danger-soft" id="clean">Удалить данные ботов</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="kpis" style="grid-template-columns:repeat(4,1fr)">
+        <div class="kpi"><div class="kpi-label">Ботов онлайн</div><div class="kpi-value" id="kBots">0</div></div>
+        <div class="kpi"><div class="kpi-label">Записей/сек</div><div class="kpi-value" id="kWps">0</div></div>
+        <div class="kpi"><div class="kpi-label">Задержка записи</div><div class="kpi-value" id="kLat">—</div><div class="kpi-sub">среднее / p95, мс</div></div>
+        <div class="kpi"><div class="kpi-label">Ошибок</div><div class="kpi-value" id="kErr">0</div></div>
+      </div>
+      <table><thead><tr><th>Ученик</th><th>Курсор</th><th>Штрихов</th><th>Тест</th></tr></thead><tbody id="rows"></tbody></table>
+      <div id="log"></div>
+    </div>
+  </main>
+
+  <script src="../js/config.js"></script>
+  <script src="../js/ui.js"></script>
+  <script src="../js/db.js"></script>
+  <script src="../js/quiz.js"></script>
+  <script>
+  (async function () {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    await DB.init();
+    $('mode').textContent = DB.mode === 'local'
+      ? 'Режим: демо (localStorage). Боты видны только во вкладках этого же браузера. Для настоящей проверки запустите сервер (start.cmd).'
+      : `Режим: ${DB.mode === 'server' ? 'сервер «Классно»' : 'Firebase'}. Все боты работают через одно соединение этого браузера — это проверка нагрузки на сервер и на отрисовку у клиентов. Для проверки отдельных соединений откройте эту страницу на нескольких устройствах.`;
+    const NAMES = ['Алиса', 'Борис', 'Вера', 'Глеб', 'Дарья', 'Егор', 'Жанна', 'Захар', 'Ирина', 'Кирилл', 'Лена', 'Максим', 'Нина', 'Олег', 'Полина', 'Роман', 'Соня', 'Тимур', 'Ульяна', 'Фёдор'];
+    const COLORS = ['#5B4FD6', '#E8590C', '#0CA678', '#1C7ED6', '#D6336C', '#F08C00', '#7048E8', '#2B8A3E'];
+    let bots = [], timers = [], code = '', boardId = 'b1', quizzes = {}, offQ = null;
+    const lat = [], stats = { writes: 0, errors: 0 };
+    const log = m => { $('log').textContent = new Date().toLocaleTimeString() + '  ' + m + '\n' + $('log').textContent; };
+    function w(promise) {
+      const t = performance.now(); stats.writes++;
+      return Promise.resolve(promise).then(() => { lat.push(performance.now() - t); if (lat.length > 2000) lat.shift(); },
+        e => { stats.errors++; log('Ошибка записи: ' + (e && e.message)); });
+    }
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    function makeBot(i) {
+      const uid = 'bot' + i + '_' + DB.key();
+      const b = { uid, name: NAMES[i % NAMES.length], surname: 'Бот-' + (i + 1), x: rnd(0, 900), y: rnd(0, 550), vx: rnd(-6, 6), vy: rnd(-6, 6), strokes: 0, quiz: '—', answering: null };
+      const base = `sessions/${code}`;
+      b.start = () => w(DB.update(`${base}/participants/${uid}`, { name: b.name, surname: b.surname, cls: 'Бот', role: 'student', color: COLORS[i % COLORS.length], joinedAt: DB.now(), lastSeen: DB.now(), online: true }));
+      b.cursor = () => {
+        b.vx += rnd(-1.5, 1.5); b.vy += rnd(-1.5, 1.5); b.vx = Math.max(-9, Math.min(9, b.vx)); b.vy = Math.max(-9, Math.min(9, b.vy));
+        b.x = Math.max(-50, Math.min(950, b.x + b.vx)); b.y = Math.max(-50, Math.min(600, b.y + b.vy));
+        w(DB.set(`${base}/cursors/${uid}`, { x: Math.round(b.x), y: Math.round(b.y), b: boardId, t: DB.now() }));
+      };
+      b.draw = async () => {
+        const pts = [], n = 30, len = rnd(60, 180), amp = rnd(5, 25), ang = rnd(0, Math.PI * 2);
+        for (let k = 0; k < n; k++) {
+          const t = k / (n - 1), along = t * len, off = Math.sin(t * Math.PI * 3) * amp;
+          pts.push(Math.round((b.x + Math.cos(ang) * along - Math.sin(ang) * off) * 10) / 10, Math.round((b.y + Math.sin(ang) * along + Math.cos(ang) * off) * 10) / 10);
+          if (k % 6 === 5) { w(DB.set(`${base}/live/${uid}`, { b: boardId, pts: pts.slice(), color: COLORS[i % COLORS.length], w: 3, t: DB.now() })); await new Promise(r => setTimeout(r, 80)); }
+        }
+        w(DB.remove(`${base}/live/${uid}`));
+        const id = DB.key();
+        w(DB.set(`${base}/elements/${boardId}/${id}`, { type: 'stroke', pts, color: COLORS[i % COLORS.length], w: 3, by: uid, ts: DB.now(), v: DB.key() }));
+        b.strokes++;
+      };
+      b.heartbeat = () => w(DB.update(`${base}/participants/${uid}`, { lastSeen: DB.now(), online: true }));
+      b.onQuiz = q => {
+        if (!q || b.answering === q.id + q.startedAt) return;
+        b.answering = q.id + q.startedAt;
+        const path = `${base}/responses/${q.id}/${uid}`;
+        const qs = q.questions || [], answers = {};
+        b.quiz = '0/' + qs.length;
+        w(DB.set(path, { name: b.name, surname: b.surname, cls: 'Бот', startedAt: DB.now(), answers: {}, submitted: false }));
+        let k = 0;
+        const next = () => {
+          if (!bots.includes(b) || b.answering !== q.id + q.startedAt) return;
+          if (k >= qs.length) {
+            const g = Quiz.grade(q, answers);
+            w(DB.update(path, { submitted: true, submittedAt: DB.now(), score: g.score, total: g.total }));
+            b.quiz = `сдал ${g.score}/${g.total}`; return;
+          }
+          const qq = qs[k];
+          const right = Math.random() < 0.7;
+          let a;
+          if (qq.type === 'single') a = right ? qq.correct[0] : Math.floor(Math.random() * qq.options.length);
+          else if (qq.type === 'multi') a = right ? qq.correct.slice() : [Math.floor(Math.random() * qq.options.length)];
+          else a = right ? (qq.answers || [''])[0] : 'не знаю';
+          answers[qq.id] = a;
+          w(DB.update(path, { ['answers/' + qq.id]: a, answered: k + 1, cur: k, t: DB.now() }));
+          k++; b.quiz = k + '/' + qs.length;
+          timers.push(setTimeout(next, rnd(1500, 6000)));
+        };
+        timers.push(setTimeout(next, rnd(1000, 4000)));
+      };
+      b.stop = () => { w(DB.remove(`${base}/cursors/${uid}`)); w(DB.update(`${base}/participants/${uid}`, { online: false })); };
+      return b;
+    }
+
+    function render() {
+      $('kBots').textContent = bots.length;
+      $('kErr').textContent = stats.errors;
+      const s = lat.slice().sort((a, b) => a - b);
+      $('kLat').textContent = s.length ? `${Math.round(s.reduce((x, y) => x + y, 0) / s.length)} / ${Math.round(s[Math.floor(s.length * 0.95)] || 0)}` : '—';
+      $('rows').replaceChildren(...bots.map(b => UI.h('tr', null, UI.h('td', null, b.name + ' ' + b.surname), UI.h('td', null, `${Math.round(b.x)}, ${Math.round(b.y)}`), UI.h('td', null, b.strokes), UI.h('td', null, b.quiz))));
+    }
+
+    $('start').onclick = async () => {
+      code = $('code').value.replace(/\D/g, '');
+      if (code.length !== 6) { UI.toast('Укажите 6-значный номер сессии', 'error'); return; }
+      let meta;
+      try { meta = await DB.get(`sessions/${code}/meta`); }
+      catch (e) { UI.toast('Нет связи с сервером', 'error'); return; }
+      if (!meta) { UI.toast('Сессия не найдена', 'error'); return; }
+      const boards = (await DB.get(`sessions/${code}/boards`)) || {};
+      boardId = Object.entries(boards).sort((a, b) => (a[1].order || 0) - (b[1].order || 0)).map(x => x[0])[0] || 'b1';
+      const n = Math.max(1, Math.min(40, +$('n').value || 15));
+      bots = Array.from({ length: n }, (_, i) => makeBot(i));
+      bots.forEach(b => b.start());
+      log(`Подключено ${n} ботов к сессии ${code} («${meta.title}»), доска ${boardId}`);
+      const curMs = Math.max(40, +$('curMs').value || 100), drawMs = Math.max(1, +$('drawS').value || 5) * 1000;
+      if ($('optCur').checked) timers.push(setInterval(() => bots.forEach(b => b.cursor()), curMs));
+      if ($('optDraw').checked) bots.forEach((b, i) => timers.push(setTimeout(() => timers.push(setInterval(b.draw, drawMs)), i * drawMs / bots.length)));
+      timers.push(setInterval(() => bots.forEach(b => b.heartbeat()), 10000));
+      if ($('optQuiz').checked) offQ = DB.on(`sessions/${code}/quizzes`, v => {
+        quizzes = v || {};
+        const live = Object.values(quizzes).find(q => q.status === 'live');
+        if (live) bots.forEach(b => b.onQuiz(live));
+      });
+      let last = stats.writes;
+      timers.push(setInterval(() => { $('kWps').textContent = stats.writes - last; last = stats.writes; render(); }, 1000));
+      $('start').disabled = true; $('stop').disabled = false;
+    };
+    $('stop').onclick = () => {
+      timers.forEach(t => { clearInterval(t); clearTimeout(t); }); timers = [];
+      if (offQ) offQ(); offQ = null;
+      bots.forEach(b => b.stop()); log('Боты остановлены'); bots = []; render();
+      $('start').disabled = false; $('stop').disabled = true;
+    };
+    $('clean').onclick = async () => {
+      const c = $('code').value.replace(/\D/g, '') || code;
+      if (!c) return UI.toast('Укажите номер сессии', 'warn');
+      if (!(await UI.confirmDialog('Удалить штрихи, ответы и записи участников всех ботов в сессии ' + c + '?', { ok: 'Удалить', danger: true }))) return;
+      try {
+        const base = `sessions/${c}`, isBot = k => k.startsWith('bot');
+        const els = (await DB.get(`${base}/elements`)) || {};
+        let n = 0;
+        for (const [b, m] of Object.entries(els)) for (const [id, el] of Object.entries(m || {})) if (el && isBot(String(el.by))) { await DB.remove(`${base}/elements/${b}/${id}`); n++; }
+        const ps = (await DB.get(`${base}/participants`)) || {};
+        for (const uid of Object.keys(ps)) if (isBot(uid)) await DB.remove(`${base}/participants/${uid}`);
+        const rs = (await DB.get(`${base}/responses`)) || {};
+        for (const [q, m] of Object.entries(rs)) for (const uid of Object.keys(m || {})) if (isBot(uid)) await DB.remove(`${base}/responses/${q}/${uid}`);
+        log(`Удалено штрихов: ${n}, участники и ответы ботов очищены`);
+        UI.toast('Данные ботов удалены', 'success');
+      } catch (e) {
+        log('Ошибка очистки: ' + (e && e.message || e));
+        UI.toast('Не удалось удалить данные ботов', 'error');
+      }
+    };
+    window.addEventListener('pagehide', () => bots.forEach(b => b.stop()));
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "klassno",
+  "version": "1.1.0",
+  "description": "Классно — интерактивная доска, онлайн-тесты и статистика для урока",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "open": "node server.js --open",
+    "public": "node server.js --public",
+    "check": "node -e \"for (const f of require('fs').readdirSync('js').filter(f=>f.endsWith('.js'))) require('child_process').execFileSync(process.execPath, ['--check', 'js/'+f], {stdio:'inherit'}); require('child_process').execFileSync(process.execPath, ['--check', 'server.js'], {stdio:'inherit'}); console.log('OK')\""
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
